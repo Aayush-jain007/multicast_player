@@ -62,6 +62,142 @@
   }
 }
 
+/* Tab Styling */
+.tab-button {
+  position: relative;
+  overflow: hidden;
+}
+
+.tab-button.active {
+  background: linear-gradient(135deg, rgba(6, 182, 212, 0.1) 0%, rgba(6, 182, 212, 0.05) 100%);
+  color: #06b6d4;
+  border-bottom-color: #06b6d4;
+}
+
+.tab-button:hover:not(.active) {
+  background: rgba(255, 255, 255, 0.05);
+  color: #ffffff;
+}
+
+.tab-button::before {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: -100%;
+  width: 100%;
+  height: 100%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.1), transparent);
+  transition: left 0.5s;
+}
+
+.tab-button:hover::before {
+  left: 100%;
+}
+
+/* Page Content Transitions */
+.page-content {
+  transition: opacity 0.3s ease-in-out, transform 0.3s ease-in-out;
+}
+
+.page-content.hidden {
+  opacity: 0;
+  transform: translateX(20px);
+  pointer-events: none;
+}
+
+.page-content:not(.hidden) {
+  opacity: 1;
+  transform: translateX(0);
+}
+
+/* Process Tabs */
+.process-tab {
+  position: relative;
+  transition: all 0.3s ease;
+}
+
+.process-tab:hover {
+  background: rgba(255, 255, 255, 0.05);
+}
+
+.process-tab.active {
+  background: rgba(6, 182, 212, 0.1);
+  color: #06b6d4;
+}
+
+/* Destination Rows */
+.destination-row {
+  transition: all 0.3s ease;
+}
+
+.destination-row:hover {
+  border-color: #06b6d4;
+  background: rgba(6, 182, 212, 0.05);
+}
+
+.destination-row input {
+  transition: all 0.3s ease;
+}
+
+.destination-row input:focus {
+  border-color: #06b6d4;
+  box-shadow: 0 0 0 2px rgba(6, 182, 212, 0.2);
+}
+
+/* Encoding Status Indicators */
+.status-indicator {
+  transition: all 0.3s ease;
+}
+
+.status-indicator.running {
+  animation: pulse 2s infinite;
+}
+
+/* Control Panel Scrolling - Hidden Scrollbar */
+.control-panel {
+  scrollbar-width: none; /* Firefox */
+  -ms-overflow-style: none; /* Internet Explorer 10+ */
+}
+
+.control-panel::-webkit-scrollbar {
+  display: none; /* WebKit browsers (Chrome, Safari, Edge) */
+}
+
+/* Collapsible Sections */
+.collapsible-content {
+  transition: all 0.3s ease-in-out;
+  overflow: hidden;
+}
+
+.collapsible-content.hidden {
+  max-height: 0;
+  opacity: 0;
+  margin-top: 0;
+}
+
+.collapsible-content:not(.hidden) {
+  max-height: 500px;
+  opacity: 1;
+}
+
+.collapsible-toggle {
+  transition: all 0.3s ease;
+}
+
+.collapsible-toggle:hover {
+  background: rgba(6, 182, 212, 0.1);
+}
+
+/* Select Placeholder Styling */
+select option:disabled {
+  color: #9ca3af;
+  font-style: italic;
+}
+
+select option:first-child:disabled {
+  color: #6b7280;
+}
+
 /* Custom Slider Styling */
 .slider {
   -webkit-appearance: none;

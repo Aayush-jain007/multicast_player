@@ -28,6 +28,20 @@
 </head>
 <body class="bg-bgDark text-white h-screen flex flex-col overflow-hidden">
   
+  <!-- Tab Bar -->
+  <div class="w-full bg-panel border-b border-surface">
+    <div class="flex">
+      <button id="decodeTab" class="tab-button active flex-1 py-4 px-6 text-center font-semibold transition-all duration-300 border-b-2 border-accent bg-accent/10 text-accent">
+        <i class="fas fa-download mr-2"></i>
+        Decode
+      </button>
+      <button id="encodeTab" class="tab-button flex-1 py-4 px-6 text-center font-semibold transition-all duration-300 border-b-2 border-transparent hover:bg-white/5 text-gray-400 hover:text-white">
+        <i class="fas fa-upload mr-2"></i>
+        Encode
+      </button>
+    </div>
+  </div>
+
   <!-- Header -->
   <div class="gradient-bg p-6 shadow-lg">
     <div class="flex items-center justify-between">
@@ -53,8 +67,10 @@
   <!-- Main Content -->
   <div class="flex-1 flex overflow-hidden">
     
-    <!-- Control Panel -->
-    <div class="w-96 p-6 bg-panel border-r border-surface">
+    <!-- Decode Page -->
+    <div id="decodePage" class="page-content flex-1 flex overflow-hidden">
+      <!-- Control Panel -->
+      <div class="w-96 p-6 bg-panel border-r border-surface">
       
       <!-- Connection Settings -->
       <div class="space-y-4">
@@ -192,6 +208,195 @@
       
       <div id="log" class="flex-1 bg-black p-4 font-mono text-sm overflow-y-auto">
         <div class="text-gray-500 italic">[Logs will appear here...]</div>
+      </div>
+    </div>
+    </div>
+
+    <!-- Encode Page -->
+    <div id="encodePage" class="page-content flex-1 flex flex-col overflow-hidden hidden">
+      
+      <!-- Main Encoding Content -->
+      <div class="flex-1 flex overflow-hidden">
+        
+        <!-- Control Panel -->
+        <div class="w-96 bg-panel border-r border-surface overflow-y-auto control-panel">
+          <div class="p-6">
+          
+          <!-- Audio Source Selection -->
+          <div class="space-y-4">
+            <h2 class="text-lg font-semibold flex items-center space-x-2">
+              <i class="fas fa-microphone text-accent"></i>
+              <span>Audio Source</span>
+            </h2>
+            
+            <div>
+              <label class="text-sm font-medium text-gray-300 block mb-2">Input Device</label>
+              <div class="relative">
+                <i class="fas fa-microphone absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
+                <select id="audioInputDevice"
+                        class="w-full pl-10 pr-4 py-3 rounded-lg bg-surface border border-gray-600 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none">
+                  <option value="">Detecting audio devices...</option>
+                </select>
+                <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
+              </div>
+              <button id="refreshAudioDevices" class="mt-2 text-sm text-accent hover:text-cyan-400 transition-colors">
+                <i class="fas fa-sync-alt mr-1"></i>Refresh Devices
+              </button>
+            </div>
+          </div>
+
+          <!-- Encoding Settings -->
+          <div class="mt-8">
+            <button id="encodingSettingsToggle" class="collapsible-toggle w-full flex items-center justify-between p-3 rounded-lg bg-surface border border-gray-600 hover:border-accent transition-all">
+              <div class="flex items-center space-x-2">
+                <i class="fas fa-cogs text-accent"></i>
+                <span class="font-semibold">Encoding Settings</span>
+              </div>
+              <i id="encodingSettingsChevron" class="fas fa-chevron-down text-gray-400 transition-transform"></i>
+            </button>
+            
+            <div id="encodingSettingsContent" class="collapsible-content mt-3 space-y-3 hidden">
+              <div>
+                <label class="text-sm font-medium text-gray-300 block mb-2">Audio Codec</label>
+                <div class="relative">
+                  <i class="fas fa-compress text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2"></i>
+                  <select id="audioCodec"
+                          class="w-full pl-10 pr-4 py-2 rounded-lg bg-gray-700 border border-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none text-sm">
+                    <option value="libopus">Opus</option>
+                    <option value="aac">AAC</option>
+                    <option value="mp3">MP3</option>
+                  </select>
+                  <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
+                </div>
+              </div>
+              
+              <div>
+                <label class="text-sm font-medium text-gray-300 block mb-2">Bitrate</label>
+                <div class="relative">
+                  <i class="fas fa-tachometer-alt text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2"></i>
+                  <select id="audioBitrate"
+                          class="w-full pl-10 pr-4 py-2 rounded-lg bg-gray-700 border border-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none text-sm">
+                    <option value="64k">64 kbps</option>
+                    <option value="96k" selected>96 kbps</option>
+                    <option value="128k">128 kbps</option>
+                    <option value="192k">192 kbps</option>
+                    <option value="256k">256 kbps</option>
+                  </select>
+                  <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
+                </div>
+              </div>
+              
+              <div>
+                <label class="text-sm font-medium text-gray-300 block mb-2">Sample Rate</label>
+                <div class="relative">
+                  <i class="fas fa-wave-square text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2"></i>
+                  <select id="sampleRate"
+                          class="w-full pl-10 pr-4 py-2 rounded-lg bg-gray-700 border border-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none text-sm">
+                    <option value="44100">44.1 kHz</option>
+                    <option value="48000" selected>48 kHz</option>
+                    <option value="96000">96 kHz</option>
+                  </select>
+                  <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Stream Destinations -->
+          <div class="mt-8 space-y-4">
+            <h2 class="text-lg font-semibold flex items-center space-x-2">
+              <i class="fas fa-network-wired text-accent"></i>
+              <span>Stream Destinations</span>
+            </h2>
+            
+            <div id="destinationsList" class="space-y-3">
+              <!-- Destinations will be added dynamically -->
+            </div>
+            
+            <button id="addDestination" class="w-full py-2 px-4 rounded-lg bg-accent/20 hover:bg-accent/30 border border-accent/30 text-accent font-medium transition-all">
+              <i class="fas fa-plus mr-2"></i>Add Destination
+            </button>
+          </div>
+
+          <!-- Process Controls -->
+          <div class="mt-8 space-y-4">
+            <h2 class="text-lg font-semibold flex items-center space-x-2">
+              <i class="fas fa-play-circle text-accent"></i>
+              <span>Process Controls</span>
+            </h2>
+            
+            <div class="grid grid-cols-2 gap-3">
+              <button id="startEncoding" class="flex items-center justify-center space-x-2 py-3 px-4 rounded-lg bg-success hover:bg-green-600 text-white font-semibold transition-all transform hover:scale-105">
+                <i class="fas fa-play"></i>
+                <span>Start</span>
+              </button>
+              <button id="stopEncoding" class="flex items-center justify-center space-x-2 py-3 px-4 rounded-lg bg-danger hover:bg-red-600 text-white font-semibold transition-all transform hover:scale-105">
+                <i class="fas fa-stop"></i>
+                <span>Stop</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Current Process Status -->
+          <div class="mt-8 space-y-4">
+            <h2 class="text-lg font-semibold flex items-center space-x-2">
+              <i class="fas fa-chart-line text-accent"></i>
+              <span>Status</span>
+            </h2>
+            
+            <div class="space-y-2 text-sm">
+              <div class="flex justify-between">
+                <span class="text-gray-400">Status:</span>
+                <span id="encodingStatus" class="font-mono text-gray-300">Idle</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-gray-400">Duration:</span>
+                <span id="encodingDuration" class="font-mono text-gray-300">00:00:00</span>
+              </div>
+              <div class="flex justify-between">
+                <span class="text-gray-400">Destinations:</span>
+                <span id="activeDestinations" class="font-mono text-gray-300">0</span>
+              </div>
+            </div>
+          </div>
+          </div>
+        </div>
+
+        <!-- Log Panel -->
+        <div class="flex-1 flex flex-col">
+          <div class="p-4 bg-surface border-b border-gray-600">
+            <div class="flex items-center justify-between">
+              <h2 class="text-lg font-semibold flex items-center space-x-2">
+                <i class="fas fa-terminal text-accent"></i>
+                <span>Encoding Log</span>
+              </h2>
+              <div class="flex items-center space-x-2">
+                <button id="clearEncodingLog" class="px-3 py-1 rounded bg-gray-600 hover:bg-gray-500 text-sm transition-colors">
+                  <i class="fas fa-trash mr-1"></i>Clear
+                </button>
+                <button id="toggleEncodingAutoScroll" class="px-3 py-1 rounded bg-accent hover:bg-cyan-600 text-sm transition-colors">
+                  <i class="fas fa-scroll mr-1"></i>Auto-scroll
+                </button>
+              </div>
+            </div>
+          </div>
+          
+          <div id="encodingLog" class="flex-1 bg-black p-4 font-mono text-sm overflow-y-auto">
+            <div class="text-gray-500 italic">[Encoding logs will appear here...]</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Bottom Tab Bar for Multiple Processes -->
+      <div class="bg-panel border-t border-surface">
+        <div class="flex items-center">
+          <div id="processTabs" class="flex flex-1">
+            <!-- Process tabs will be added dynamically -->
+          </div>
+          <button id="addNewProcess" class="p-3 text-accent hover:text-cyan-400 hover:bg-accent/10 transition-all">
+            <i class="fas fa-plus text-lg"></i>
+          </button>
+        </div>
       </div>
     </div>
   </div>
