@@ -104,7 +104,7 @@
               <i class="fas fa-volume-up absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400"></i>
               <select id="outputDevice"
                       class="w-full pl-10 pr-4 py-3 rounded-lg bg-surface border border-gray-600 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none">
-                <option value="">Select audio device...</option>
+                <option value="" disabled selected>Select audio device...</option>
               </select>
               <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
             </div>
@@ -242,63 +242,6 @@
               <button id="refreshAudioDevices" class="mt-2 text-sm text-accent hover:text-cyan-400 transition-colors">
                 <i class="fas fa-sync-alt mr-1"></i>Refresh Devices
               </button>
-            </div>
-          </div>
-
-          <!-- Encoding Settings -->
-          <div class="mt-8">
-            <button id="encodingSettingsToggle" class="collapsible-toggle w-full flex items-center justify-between p-3 rounded-lg bg-surface border border-gray-600 hover:border-accent transition-all">
-              <div class="flex items-center space-x-2">
-                <i class="fas fa-cogs text-accent"></i>
-                <span class="font-semibold">Encoding Settings</span>
-              </div>
-              <i id="encodingSettingsChevron" class="fas fa-chevron-down text-gray-400 transition-transform"></i>
-            </button>
-            
-            <div id="encodingSettingsContent" class="collapsible-content mt-3 space-y-3 hidden">
-              <div>
-                <label class="text-sm font-medium text-gray-300 block mb-2">Audio Codec</label>
-                <div class="relative">
-                  <i class="fas fa-compress text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2"></i>
-                  <select id="audioCodec"
-                          class="w-full pl-10 pr-4 py-2 rounded-lg bg-gray-700 border border-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none text-sm">
-                    <option value="libopus">Opus</option>
-                    <option value="aac">AAC</option>
-                    <option value="mp3">MP3</option>
-                  </select>
-                  <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
-                </div>
-              </div>
-              
-              <div>
-                <label class="text-sm font-medium text-gray-300 block mb-2">Bitrate</label>
-                <div class="relative">
-                  <i class="fas fa-tachometer-alt text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2"></i>
-                  <select id="audioBitrate"
-                          class="w-full pl-10 pr-4 py-2 rounded-lg bg-gray-700 border border-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none text-sm">
-                    <option value="64k">64 kbps</option>
-                    <option value="96k" selected>96 kbps</option>
-                    <option value="128k">128 kbps</option>
-                    <option value="192k">192 kbps</option>
-                    <option value="256k">256 kbps</option>
-                  </select>
-                  <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
-                </div>
-              </div>
-              
-              <div>
-                <label class="text-sm font-medium text-gray-300 block mb-2">Sample Rate</label>
-                <div class="relative">
-                  <i class="fas fa-wave-square text-gray-400 absolute left-3 top-1/2 transform -translate-y-1/2"></i>
-                  <select id="sampleRate"
-                          class="w-full pl-10 pr-4 py-2 rounded-lg bg-gray-700 border border-gray-500 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent transition-all appearance-none text-sm">
-                    <option value="44100">44.1 kHz</option>
-                    <option value="48000" selected>48 kHz</option>
-                    <option value="96000">96 kHz</option>
-                  </select>
-                  <i class="fas fa-chevron-down absolute right-3 top-1/2 transform -translate-y-1/2 text-gray-400 pointer-events-none"></i>
-                </div>
-              </div>
             </div>
           </div>
 

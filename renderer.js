@@ -28,9 +28,6 @@ const encodePage = document.getElementById('encodePage');
 // Encoding Elements
 const audioInputDevice = document.getElementById('audioInputDevice');
 const refreshAudioDevices = document.getElementById('refreshAudioDevices');
-const audioCodec = document.getElementById('audioCodec');
-const audioBitrate = document.getElementById('audioBitrate');
-const sampleRate = document.getElementById('sampleRate');
 const destinationsList = document.getElementById('destinationsList');
 const addDestination = document.getElementById('addDestination');
 const startEncoding = document.getElementById('startEncoding');
@@ -44,11 +41,6 @@ const toggleEncodingAutoScroll = document.getElementById('toggleEncodingAutoScro
 const processTabs = document.getElementById('processTabs');
 const addNewProcess = document.getElementById('addNewProcess');
 
-// Encoding Settings Dropdown Elements
-const encodingSettingsToggle = document.getElementById('encodingSettingsToggle');
-const encodingSettingsContent = document.getElementById('encodingSettingsContent');
-const encodingSettingsChevron = document.getElementById('encodingSettingsChevron');
-const encodingSettingsSummary = document.getElementById('encodingSettingsSummary');
 
 // State variables
 let audioCtx;
@@ -65,7 +57,11 @@ let audioBufferQueue = [];
 let isPlaying = false;
 let audioSource = null;
 let currentTime = 0;
-let bufferDuration = 0.1; // 100ms buffers
+let bufferDuration = 0.02; // 20ms buffers to match ptime
+let nextPlayTime = 0;
+let minBufferSize = 5; // Minimum 5 packets before starting playback (100ms buffer)
+let bufferStarted = false;
+let lastScheduledEndTime = 0;
 
 // Encoding state variables
 let encodingProcesses = new Map(); // Map of processId -> process data
@@ -98,38 +94,127 @@ async function initAudioContext() {
   }
 }
 
-// Process audio buffer queue with proper timing
+// Process audio buffer queue with jitter buffer and gap prevention
 function processAudioQueue() {
-  if (audioBufferQueue.length === 0) return;
-  
-  const audioBuffer = audioBufferQueue.shift();
-  const source = audioCtx.createBufferSource();
-  source.buffer = audioBuffer;
-  source.connect(gainNode);
-  
-  // Schedule to play at the correct time
-  const playTime = Math.max(audioCtx.currentTime, currentTime);
-  source.start(playTime);
-  currentTime = playTime + audioBuffer.duration;
-  
-  source.onended = () => {
-    // Clean up
-  };
+  if (!audioCtx) {
+    console.log('DEBUG: audioCtx is null');
+    return;
+  }
+  if (audioCtx.state === 'suspended') {
+    console.log('DEBUG: audioCtx is suspended, trying to resume...');
+    audioCtx.resume().then(() => {
+      console.log('DEBUG: audioCtx resumed successfully');
+      processAudioQueue(); // Retry after resuming
+    });
+    return;
+  }
+  console.log(`DEBUG: processAudioQueue called - queue: ${audioBufferQueue.length}, bufferStarted: ${bufferStarted}, ctxState: ${audioCtx.state}`);
+
+  // Wait for minimum buffer before starting
+  if (!bufferStarted && audioBufferQueue.length < minBufferSize) {
+    return;
+  }
+
+  // Start buffer if we have enough packets
+  if (!bufferStarted && audioBufferQueue.length >= minBufferSize) {
+    bufferStarted = true;
+    nextPlayTime = audioCtx.currentTime + 0.01; // Small delay to ensure smooth start
+    lastScheduledEndTime = nextPlayTime;
+  }
+
+  // Schedule buffers but keep minimum reserve
+  while (audioBufferQueue.length > 2) { // Keep 2 buffers in reserve
+    const audioBuffer = audioBufferQueue.shift();
+    const source = audioCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.connect(gainNode);
+    console.log(`DEBUG: Scheduling buffer - duration: ${audioBuffer.duration.toFixed(4)}s, gain: ${gainNode.gain.value}, samples: ${audioBuffer.length}`);
+
+    // Calculate precise scheduling time
+    const playTime = Math.max(nextPlayTime, audioCtx.currentTime);
+
+    // Add tiny overlap to prevent gaps (0.5ms)
+    const adjustedPlayTime = lastScheduledEndTime > audioCtx.currentTime
+      ? lastScheduledEndTime - 0.0005
+      : playTime;
+
+    source.start(adjustedPlayTime);
+
+    // Update timing for next buffer
+    lastScheduledEndTime = adjustedPlayTime + audioBuffer.duration;
+    nextPlayTime = lastScheduledEndTime;
+
+    source.onended = () => {
+      // Schedule next buffer if available
+      if (audioBufferQueue.length > 0) {
+        setTimeout(() => processAudioQueue(), 0);
+      }
+    };
+  }
+
+  // Handle buffer underrun - add silence to prevent pops
+  if (bufferStarted && audioBufferQueue.length === 0 && lastScheduledEndTime <= audioCtx.currentTime) {
+    addSilenceBuffer();
+  }
 }
 
-// Convert raw PCM data to AudioBuffer
+// Add silence buffer to prevent pops during underruns
+function addSilenceBuffer() {
+  if (!audioCtx) return;
+
+  const silenceDuration = 0.02; // 20ms of silence
+  const silenceBuffer = audioCtx.createBuffer(1, silenceDuration * 48000, 48000);
+  // Buffer is already silent (zeros), no need to fill
+
+  const source = audioCtx.createBufferSource();
+  source.buffer = silenceBuffer;
+  source.connect(gainNode);
+  source.start(audioCtx.currentTime);
+
+  // Update timing
+  lastScheduledEndTime = audioCtx.currentTime + silenceDuration;
+  nextPlayTime = lastScheduledEndTime;
+}
+
+// Convert raw PCM data to AudioBuffer with proper alignment and clamping
 async function pcmToAudioBuffer(pcmData) {
   try {
+    // Ensure proper byte alignment for Int16Array
+    if (pcmData.byteLength % 2 !== 0) {
+      console.warn('PCM data not properly aligned, trimming last byte');
+      pcmData = pcmData.slice(0, pcmData.byteLength - 1);
+    }
+
     // Raw PCM data: 16-bit signed little-endian, 48kHz, mono
     const samples = new Int16Array(pcmData.buffer, pcmData.byteOffset, pcmData.byteLength / 2);
+
+    // Validate sample count
+    if (samples.length === 0) {
+      console.warn('Empty PCM data received');
+      return null;
+    }
+
     const audioBuffer = audioCtx.createBuffer(1, samples.length, 48000);
     const channelData = audioBuffer.getChannelData(0);
-    
-    // Convert Int16 to Float32 (-1.0 to 1.0)
+
+    // Convert Int16 to Float32 with clamping to prevent overflow artifacts
     for (let i = 0; i < samples.length; i++) {
-      channelData[i] = samples[i] / 32768.0;
+      let value = samples[i] / 32768.0;
+
+      // Clamp values to prevent overflow noise
+      if (value > 1.0) value = 1.0;
+      if (value < -1.0) value = -1.0;
+
+      // Apply tiny fade at boundaries to prevent clicks (first and last 32 samples)
+      if (i < 32) {
+        value *= (i / 32); // Fade in
+      } else if (i >= samples.length - 32) {
+        value *= ((samples.length - i) / 32); // Fade out
+      }
+
+      channelData[i] = value;
     }
-    
+
     return audioBuffer;
   } catch (error) {
     console.error('Error creating audio buffer from PCM:', error);
@@ -203,25 +288,49 @@ async function initializeAudioDevices() {
   try {
     // Request permission for audio devices
     await navigator.mediaDevices.getUserMedia({ audio: true });
-    
+
+    await refreshOutputDevices();
+
+    // Listen for device changes (connect/disconnect)
+    navigator.mediaDevices.addEventListener('devicechange', async () => {
+      addLogEntry('Audio devices changed, refreshing list...', 'info');
+      await refreshOutputDevices();
+    });
+
+  } catch (error) {
+    addLogEntry(`Error initializing audio devices: ${error.message}`, 'error');
+  }
+}
+
+// Refresh output device list
+async function refreshOutputDevices() {
+  try {
     const devices = await navigator.mediaDevices.enumerateDevices();
     const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
-    
+
+    // Save current selection
+    const currentSelection = deviceSelect.value;
+
     // Clear existing options except the first one
     while (deviceSelect.children.length > 1) {
       deviceSelect.removeChild(deviceSelect.lastChild);
     }
-    
+
     audioOutputs.forEach(d => {
       let opt = document.createElement('option');
       opt.value = d.deviceId;
       opt.textContent = d.label || `Device ${deviceSelect.children.length}`;
       deviceSelect.appendChild(opt);
     });
-    
+
+    // Restore selection if device still exists
+    if (currentSelection && Array.from(deviceSelect.options).some(opt => opt.value === currentSelection)) {
+      deviceSelect.value = currentSelection;
+    }
+
     addLogEntry(`Found ${audioOutputs.length} audio output devices`, 'info');
   } catch (error) {
-    addLogEntry(`Error initializing audio devices: ${error.message}`, 'error');
+    addLogEntry(`Error refreshing audio devices: ${error.message}`, 'error');
   }
 }
 
@@ -237,14 +346,28 @@ volumeSlider.addEventListener('input', (e) => {
 // Audio device change handler
 deviceSelect.addEventListener('change', async (e) => {
   const deviceId = e.target.value;
-  if (deviceId && audioCtx) {
-    try {
-      // For Web Audio API, we need to handle device switching differently
-      // This is a simplified approach - in a real app you might need to recreate the context
-      addLogEntry(`Audio device changed to: ${e.target.options[e.target.selectedIndex].text}`, 'info');
-    } catch (error) {
-      addLogEntry(`Error changing audio device: ${error.message}`, 'error');
+  const deviceName = e.target.options[e.target.selectedIndex].text;
+
+  if (!deviceId) {
+    addLogEntry('No device selected', 'warning');
+    return;
+  }
+
+  try {
+    // Initialize audio context if not already done
+    if (!audioCtx) {
+      await initAudioContext();
     }
+
+    // Use setSinkId to change the output device
+    if (audioCtx.setSinkId) {
+      await audioCtx.setSinkId(deviceId);
+      addLogEntry(`Audio output changed to: ${deviceName}`, 'info');
+    } else {
+      addLogEntry('setSinkId not supported - output device cannot be changed in this browser', 'warning');
+    }
+  } catch (error) {
+    addLogEntry(`Error changing audio device: ${error.message}`, 'error');
   }
 });
 
@@ -477,7 +600,7 @@ function addDestinationRow() {
       <input type="text" placeholder="IP Address" class="destination-ip w-full px-3 py-2 rounded bg-gray-700 border border-gray-500 text-white text-sm" value="239.100.0.1">
     </div>
     <div class="w-20">
-      <input type="number" placeholder="Port" class="destination-port w-full px-3 py-2 rounded bg-gray-700 border border-gray-500 text-white text-sm" value="5012">
+      <input type="text" placeholder="Port" class="destination-port w-full px-3 py-2 rounded bg-gray-700 border border-gray-500 text-white text-sm" value="5012">
     </div>
     <button class="remove-destination px-2 py-2 rounded bg-red-600 hover:bg-red-700 text-white text-sm transition-colors" data-id="${destinationId}">
       <i class="fas fa-trash"></i>
@@ -524,10 +647,7 @@ function createNewProcess() {
     isRunning: false,
     startTime: null,
     destinations: [],
-    audioDevice: '',
-    codec: 'libopus',
-    bitrate: '96k',
-    sampleRate: '48000'
+    audioDevice: ''
   };
   
   encodingProcesses.set(processId, processData);
@@ -609,15 +729,12 @@ function closeProcess(processId) {
 
 function saveCurrentProcessSettings() {
   if (!currentProcessId) return;
-  
+
   const processData = encodingProcesses.get(currentProcessId);
   if (processData) {
     // Save current UI settings to process data
     processData.audioDevice = audioInputDevice.value;
-    processData.codec = audioCodec.value;
-    processData.bitrate = audioBitrate.value;
-    processData.sampleRate = sampleRate.value;
-    
+
     // Save destinations
     processData.destinations = [];
     const rows = destinationsList.querySelectorAll('.destination-row');
@@ -628,7 +745,7 @@ function saveCurrentProcessSettings() {
         processData.destinations.push({ ip, port });
       }
     });
-    
+
     encodingProcesses.set(currentProcessId, processData);
   }
 }
@@ -656,10 +773,7 @@ function switchToProcess(processId) {
   if (processData) {
     // Update UI with process data
     audioInputDevice.value = processData.audioDevice || '';
-    audioCodec.value = processData.codec || 'libopus';
-    audioBitrate.value = processData.bitrate || '96k';
-    sampleRate.value = processData.sampleRate || '48000';
-    
+
     // Update destinations
     destinationsList.innerHTML = '';
     if (processData.destinations && processData.destinations.length > 0) {
@@ -675,7 +789,6 @@ function switchToProcess(processId) {
     }
     
     updateDestinations();
-    updateEncodingSettingsSummary();
     addEncodingLogEntry(`Switched to process: ${processData.name}`, 'info');
   }
 }
@@ -705,41 +818,6 @@ refreshAudioDevices.addEventListener('click', detectAudioDevices);
 addDestination.addEventListener('click', addDestinationRow);
 addNewProcess.addEventListener('click', createNewProcess);
 
-// Encoding settings dropdown toggle
-encodingSettingsToggle.addEventListener('click', () => {
-  const isHidden = encodingSettingsContent.classList.contains('hidden');
-  
-  if (isHidden) {
-    encodingSettingsContent.classList.remove('hidden');
-    encodingSettingsChevron.style.transform = 'rotate(180deg)';
-  } else {
-    encodingSettingsContent.classList.add('hidden');
-    encodingSettingsChevron.style.transform = 'rotate(0deg)';
-  }
-});
-
-// Update encoding settings summary when values change
-function updateEncodingSettingsSummary() {
-  const codec = audioCodec.options[audioCodec.selectedIndex].text;
-  const bitrate = audioBitrate.value;
-  const sampleRate = sampleRate.value;
-  
-  encodingSettingsSummary.textContent = `${codec} • ${bitrate} • ${sampleRate}Hz`;
-}
-
-// Add event listeners to encoding settings
-audioCodec.addEventListener('change', () => {
-  updateEncodingSettingsSummary();
-  saveCurrentProcessSettings();
-});
-audioBitrate.addEventListener('change', () => {
-  updateEncodingSettingsSummary();
-  saveCurrentProcessSettings();
-});
-sampleRate.addEventListener('change', () => {
-  updateEncodingSettingsSummary();
-  saveCurrentProcessSettings();
-});
 
 // Add event listeners to save settings when they change
 audioInputDevice.addEventListener('change', saveCurrentProcessSettings);
@@ -783,9 +861,6 @@ startEncoding.addEventListener('click', async () => {
       processId: currentProcessId,
       config: {
         audioDevice: ffmpegDeviceId, // Use FFmpeg-compatible device ID
-        codec: processData.codec,
-        bitrate: processData.bitrate,
-        sampleRate: processData.sampleRate,
         destinations: processData.destinations,
         deviceType: deviceType
       }
@@ -936,37 +1011,41 @@ window.api.onLog(msg => {
 
 window.api.onAudioChunk(async (base64Data) => {
   if (!isStreaming) return;
-  
+
   packetCounter++;
   packetCount.textContent = packetCounter;
-  
+
   try {
     const byteArray = Uint8Array.from(atob(base64Data), c => c.charCodeAt(0));
-    
+
     // Debug: Log first few chunks
     if (packetCounter <= 5) {
       addLogEntry(`Received audio chunk ${packetCounter}, size: ${byteArray.length} bytes`, 'info');
     }
-    
+
     // Initialize audio context if not already done
     if (!audioCtx) {
       await initAudioContext();
       addLogEntry('Audio context initialized', 'info');
     }
-    
-    // Convert WAV data to AudioBuffer
+
+    // Convert PCM data to AudioBuffer
     const audioBuffer = await pcmToAudioBuffer(byteArray);
     if (audioBuffer) {
       audioBufferQueue.push(audioBuffer);
-      processAudioQueue();
-      
-      // Debug: Log first few successful conversions
-      if (packetCounter <= 5) {
-        addLogEntry(`Audio buffer created, duration: ${audioBuffer.duration.toFixed(3)}s, queue length: ${audioBufferQueue.length}`, 'info');
+
+      // Process queue immediately if we have enough buffers or are already playing
+      if (audioBufferQueue.length >= minBufferSize || bufferStarted) {
+        processAudioQueue();
+      }
+
+      // Debug: Log buffer status periodically
+      if (packetCounter <= 5 || packetCounter % 100 === 0) {
+        addLogEntry(`Buffer status - Queue: ${audioBufferQueue.length}, Started: ${bufferStarted}, Duration: ${audioBuffer.duration.toFixed(3)}s`, 'info');
       }
     } else {
-      if (packetCounter <= 5) {
-        addLogEntry('Failed to create audio buffer', 'error');
+      if (packetCounter <= 10) {
+        addLogEntry('Failed to create audio buffer', 'warning');
       }
     }
   } catch (error) {
@@ -995,6 +1074,9 @@ startBtn.addEventListener('click', async () => {
     packetCounter = 0;
     audioBufferQueue = [];
     isPlaying = false;
+    bufferStarted = false;
+    nextPlayTime = 0;
+    lastScheduledEndTime = 0;
     currentTime = audioCtx.currentTime;
     
     updateStatus(true, 'Connecting...');
@@ -1033,6 +1115,9 @@ stopBtn.addEventListener('click', () => {
   streamStartTime = null;
   audioBufferQueue = [];
   isPlaying = false;
+  bufferStarted = false;
+  nextPlayTime = 0;
+  lastScheduledEndTime = 0;
   currentTime = 0;
   
   updateStatus(false, 'Disconnected');

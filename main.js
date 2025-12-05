@@ -98,14 +98,18 @@ ipcMain.handle('start-stream', (_, { address, port }) => {
   try {
     // Create SDP file for the stream
     currentSdpFile = createSdpFile(address, port);
-    
+
+    // Optimized decoding with minimal latency and buffer management
     const args = [
       '-protocol_whitelist', 'file,udp,rtp',
+      '-fflags', 'nobuffer',  // Don't buffer input
+      '-flags', 'low_delay',  // Low latency mode
       '-i', currentSdpFile,
       '-acodec', 'pcm_s16le',
       '-ar', '48000',
       '-ac', '1',
       '-f', 's16le',
+      '-fflags', '+flush_packets',  // Flush output immediately
       'pipe:1'
     ];
 
@@ -120,9 +124,19 @@ ipcMain.handle('start-stream', (_, { address, port }) => {
 
     ffmpegProc = spawn(ffmpegPath, args);
 
+    // Buffer chunks to send in optimal sizes (around 20ms worth = 1920 bytes)
+    let audioBuffer = Buffer.alloc(0);
+
     ffmpegProc.stdout.on('data', chunk => {
-      console.log('Received audio chunk:', chunk.length, 'bytes');
-      safeSendToRenderer('audio-chunk', chunk.toString('base64'));
+      audioBuffer = Buffer.concat([audioBuffer, chunk]);
+
+      // Send chunks of ~1920 bytes (20ms at 48kHz mono 16-bit)
+      while (audioBuffer.length >= 1920) {
+        const packet = audioBuffer.slice(0, 1920);
+        audioBuffer = audioBuffer.slice(1920);
+        console.log('Sending audio packet:', packet.length, 'bytes');
+        safeSendToRenderer('audio-chunk', packet.toString('base64'));
+      }
     });
 
     ffmpegProc.stderr.on('data', data => {
@@ -139,7 +153,7 @@ ipcMain.handle('start-stream', (_, { address, port }) => {
       safeSendToRenderer('log', 'Stream stopped');
       cleanupSdpFile();
     });
-    
+
   } catch (error) {
     console.error('Failed to start stream:', error);
     safeSendToRenderer('log', `Failed to start stream: ${error.message}`);
@@ -309,10 +323,19 @@ ipcMain.handle('start-encoding', async (_, { processId, config }) => {
     
     const ffmpegArgs = generateEncodingCommand(config);
     const ffmpegPath = getFFmpegPath();
-    
+
     console.log('Starting encoding process:', processId);
-    console.log('FFmpeg command:', ffmpegPath, ffmpegArgs.join(' '));
+    console.log('FFmpeg path:', ffmpegPath);
+    console.log('FFmpeg args array:', ffmpegArgs);
+    console.log('Full FFmpeg command:', `${ffmpegPath} ${ffmpegArgs.join(' ')}`);
     console.log('Config:', config);
+
+    // Send full command to renderer for debugging
+    safeSendToRenderer('encoding-log', {
+      processId,
+      message: `FULL COMMAND: ${ffmpegPath} ${ffmpegArgs.join(' ')}`,
+      type: 'info'
+    });
     
     // Test if the audio device is accessible first
     if (process.platform === 'linux' && config.deviceType === 'pulse') {
@@ -419,70 +442,70 @@ ipcMain.handle('stop-encoding', (_, processId) => {
 });
 
 function generateEncodingCommand(config) {
-  const { audioDevice, codec, bitrate, sampleRate, destinations, deviceType } = config;
-  
-  let args = [
-    '-fflags', '+genpts+igndts',
-    '-use_wallclock_as_timestamps', '1',
-    '-fflags', 'nobuffer',
-    '-flags', 'low_delay',
-    '-strict', 'experimental'
-  ];
-  
-  // Audio input configuration
+  const { audioDevice, destinations, deviceType } = config;
+
+  // Hardcoded encoding settings - must match decoder SDP
+  const bitrate = '96k';
+  const sampleRate = '48000';
+
+  let args = [];
+
+  // 1. INPUT FORMAT AND DEVICE
   const platform = process.platform;
   if (platform === 'win32') {
-    args.push('-f', 'dshow', '-i', `audio=${audioDevice}`);
+    args.push('-f', 'dshow');
+    args.push('-i', `audio=${audioDevice}`);
   } else if (platform === 'darwin') {
-    args.push('-f', 'avfoundation', '-i', `:${audioDevice}`);
+    args.push('-f', 'avfoundation');
+    args.push('-i', `:${audioDevice}`);
   } else {
-    // Linux - handle WebRTC device IDs and legacy device types
-    if (deviceType === 'webrtc') {
-      // For WebRTC devices, we need to use a different approach
-      // We'll use PulseAudio with the default device or try to map to system devices
-      if (audioDevice === 'default') {
-        args.push('-f', 'pulse', '-i', 'default');
-      } else {
-        // For WebRTC device IDs, we'll use PulseAudio default
-        // In a more advanced implementation, you could map WebRTC IDs to system devices
-        args.push('-f', 'pulse', '-i', 'default');
-      }
-    } else if (deviceType === 'pulse') {
-      args.push('-f', 'pulse', '-i', audioDevice);
-    } else if (deviceType === 'alsa') {
-      args.push('-f', 'alsa', '-i', audioDevice);
+    // Linux - ALSA devices are hw:X,Y or plughw:X,Y format
+    const isAlsaDevice = audioDevice.startsWith('hw:') || audioDevice.startsWith('plughw:') || deviceType === 'alsa';
+
+    if (isAlsaDevice) {
+      args.push('-f', 'alsa');
+      args.push('-ar', sampleRate);
+      args.push('-ac', '1');
+      args.push('-i', audioDevice);
     } else {
-      // Fallback detection based on device name
-      if (audioDevice.includes('alsa') || audioDevice.startsWith('hw:')) {
-        args.push('-f', 'alsa', '-i', audioDevice);
-      } else {
-        args.push('-f', 'pulse', '-i', audioDevice);
-      }
+      // PulseAudio with low latency settings
+      args.push('-thread_queue_size', '512');
+      args.push('-f', 'pulse');
+      args.push('-sample_rate', sampleRate);
+      args.push('-channels', '1');
+      args.push('-fragment_size', '1920');  // ~20ms at 48kHz mono (48000*0.02*2 bytes)
+      args.push('-i', audioDevice === 'default' ? 'default' : audioDevice);
     }
   }
-  
-  // Audio filters
-  args.push('-filter:a', 'aresample=async=1000,alimiter=level_out=0.8:limit=0.1:release=8000:asc=1:asc_level=0.2');
-  
-  // Encoding settings
-  args.push('-c:a', codec);
+
+  // 2. TIMING - use wall clock timestamps (ignores PulseAudio's buffered timestamps)
+  args.push('-fflags', '+genpts+igndts');
+  args.push('-use_wallclock_as_timestamps', '1');
+
+  // 3. FILTER - resync audio to wall clock and limit levels
+  args.push('-filter:a', 'aresample=async=1000');
+
+  // 4. CODEC SETTINGS (Opus, 96kbps, 48kHz, mono)
+  args.push('-flags', 'low_delay');
+  args.push('-c:a', 'libopus');
+  args.push('-application', 'lowdelay');  // Opus low delay mode
+  args.push('-ac', '1');
   args.push('-b:a', bitrate);
   args.push('-ar', sampleRate);
-  args.push('-ac', '1');
-  args.push('-application', 'voip');
-  
-  // Output configuration
-  if (destinations.length === 1) {
-    // Single destination - no tee needed
-    args.push('-f', 'rtp', '-payload_type', '96', '-pkt_size', '1200', '-flush_packets', '1', `rtp://${destinations[0].ip}:${destinations[0].port}`);
-  } else {
-    // Multiple destinations - use tee
-    const teeString = destinations.map(dest => 
-      `[f=rtp:payload_type=96:pkt_size=1200:flush_packets=1]rtp://${dest.ip}:${dest.port}`
-    ).join('|');
-    args.push('-f', 'tee', teeString);
-  }
-  
+  args.push('-map', '0:a');
+
+  // 3. OUTPUT - TEE FORMAT for multiple destinations with RTP payload type 96
+  const teeString = destinations.map(dest => {
+    // Multicast addresses (239.x.x.x, 224.x.x.x) need @ prefix for UDP multicast
+    const ip = dest.ip.startsWith('239.') || dest.ip.startsWith('224.')
+      ? (dest.ip.startsWith('@') ? dest.ip : '@' + dest.ip)
+      : dest.ip;
+    return `[f=rtp:payload_type=96]rtp://${ip}:${dest.port}`;
+  }).join('|');
+
+  args.push('-f', 'tee');
+  args.push(teeString);
+
   return args;
 }
 
